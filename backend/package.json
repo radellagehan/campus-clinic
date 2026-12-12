@@ -1,0 +1,26 @@
+{
+  "name": "campus-clinic-backend",
+  "version": "1.0.0",
+  "description": "Backend API for the Campus Clinic Appointment and Service Queue System",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "check": "node --check server.js"
+  },
+  "keywords": [
+    "campus-clinic",
+    "appointment",
+    "queue",
+    "express",
+    "rest-api"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.1",
+    "jsonwebtoken": "^9.0.2"
+  }
+}
