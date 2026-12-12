@@ -745,6 +745,8 @@ footer a:hover{color:var(--cyan)}
   .reveal{opacity:1;transform:none;transition:none}
   .btn,.qcard,.svc-card,.doc-card{transition:none}
 }
+/* Show/Hide password toggle: hide the browser built-in eye to avoid a duplicate */
+#pw::-ms-reveal{display:none}
 </style>
 </head>
 <body>
@@ -924,7 +926,8 @@ const ymd=d=>d.toISOString().slice(0,10);
 const nextWD=d=>{d=new Date(d);while([0,6].includes(d.getDay()))d.setDate(d.getDate()+1);return d};
 let days=[];{let d=nextWD(new Date());for(let i=0;i<4;i++){days.push(ymd(d));d=nextWD(new Date(d.getTime()+864e5))}}
 const TODAY=days[0];
-let users=[{id:1,name:"Admin Annie",email:"admin@campus.edu",pw:"admin123",role:"admin"},{id:2,name:"Nurse Nina",email:"nina@campus.edu",pw:"staff123",role:"staff"},{id:3,name:"Dr. Dimas",email:"dimas@campus.edu",pw:"staff123",role:"staff"},{id:4,name:"Sari Putri",email:"sari@campus.edu",pw:"student123",role:"student"},{id:5,name:"Budi Santoso",email:"budi@campus.edu",pw:"student123",role:"student"},{id:6,name:"Citra Lestari",email:"citra@campus.edu",pw:"student123",role:"student"}];
+/* Demo directory for the static prototype views only. It is NOT used for authentication. */
+let users=[{id:1,name:"Admin Annie",email:"admin@campus.edu",role:"admin"},{id:2,name:"Nurse Nina",email:"nina@campus.edu",role:"staff"},{id:3,name:"Dr. Dimas",email:"dimas@campus.edu",role:"staff"},{id:4,name:"Sari Putri",email:"sari@campus.edu",role:"student"},{id:5,name:"Budi Santoso",email:"budi@campus.edu",role:"student"},{id:6,name:"Citra Lestari",email:"citra@campus.edu",role:"student"}];
 let services=[{n:"General Consultation",d:"Talk to a clinic doctor about common health concerns.",i:"steth"},{n:"Light Examination",d:"Basic checks such as blood pressure, temperature and minor injuries.",i:"pulse"},{n:"Health Certificate",d:"Fit-to-study or internship health certificates.",i:"cross"},{n:"Counseling",d:"A calm, confidential space to talk with a counselor.",i:"user"}];
 let slots=[],aid=1,appts=[];
 (function(){let id=1;const f=n=>String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");days.forEach(d=>{for(let m=480;m<900;m+=30)slots.push({id:id++,date:d,start:f(m),end:f(m+30),quota:2,booked:0})})})();
@@ -942,8 +945,46 @@ seed(6,3,days[2],"13:00","Need to talk","Cancelled");
 
 let me=null,tab="up",bk={step:1,svc:0,date:null,slot:null};
 let activeSvc=0,activeSpec=0;
+
+/* ===== Authentication API (Express + PostgreSQL) ===== */
+const PROD_API_URL=""; // Set this to the deployed backend URL before publishing the frontend.
+const API_BASE=["localhost","127.0.0.1",""].includes(location.hostname)?"http://localhost:5000":PROD_API_URL;
+const TOKEN_KEY="cc_token";
+const dbUsers={}; // Database accounts seen in this page session (never holds passwords).
+let authBusy=false;
+const saveToken=t=>{try{t?sessionStorage.setItem(TOKEN_KEY,t):sessionStorage.removeItem(TOKEN_KEY)}catch(e){}};
+const readToken=()=>{try{return sessionStorage.getItem(TOKEN_KEY)}catch(e){return null}};
+async function api(path,{body,token}={}){
+  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),15000);
+  const headers={};
+  if(body)headers["Content-Type"]="application/json";
+  if(token)headers.Authorization="Bearer "+token;
+  try{
+    const res=await fetch(API_BASE+path,{method:body?"POST":"GET",headers,body:body?JSON.stringify(body):undefined,signal:ctrl.signal});
+    const json=await res.json().catch(()=>null);
+    if(!res.ok||!json||!json.success){
+      const err=new Error(res.status<500&&json&&json.message?json.message:"The server could not complete the request. Please try again later.");
+      err.status=res.status;
+      throw err;
+    }
+    return json.data;
+  }catch(e){
+    if(e.status)throw e;
+    throw new Error("Cannot reach the server. Please check that the backend is running.");
+  }finally{clearTimeout(timer)}
+}
+function rememberUser(u){
+  const id="db-"+u.id; // Prefix keeps database ids from matching the demo appointment ids.
+  return dbUsers[id]={id,name:u.name,email:u.email,role:u.role};
+}
+async function restoreSession(){
+  const token=readToken();
+  if(!token)return;
+  try{me=rememberUser((await api("/api/auth/me",{token})).user)}
+  catch(e){if(e.status===401)saveToken(null)}
+}
 const $=id=>document.getElementById(id),cls=s=>s.replace(/ /g,""),badge=s=>`<span class="badge ${cls(s)}">${s}</span>`;
-const uname=id=>users.find(u=>u.id==id)?.name||"?",left=s=>s.quota-s.booked,qf=n=>"A-"+String(n).padStart(3,"0");
+const uname=id=>(dbUsers[id]||users.find(u=>u.id==id))?.name||"?",left=s=>s.quota-s.booked,qf=n=>"A-"+String(n).padStart(3,"0");
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ic=n=>`<svg class="ic"><use href="#i-${n}"/></svg>`;
 const msg=(id,t,bad)=>$(id).innerHTML=`<div class="msg ${bad?"err":"ok"}" role="alert">${t}</div>`;
@@ -1285,34 +1326,58 @@ function loginView(){
           <option value="admin">Admin</option>
         </select>
         <label for="em">Email</label>
-        <input id="em" type="email" value="sari@campus.edu">
+        <input id="em" type="email">
         <label for="pw">Password</label>
-        <input id="pw" type="password" value="student123">
+        <div style="position:relative">
+          <input id="pw" type="password" style="padding-right:48px">
+          <button type="button" onclick="togglePassword(this)" aria-label="Show password" style="position:absolute;right:8px;top:0;bottom:0;display:flex;align-items:center;padding:0 8px;background:none;border:0;cursor:pointer;color:var(--muted)">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="eye-off" d="M4 4l16 16" style="display:none"/></svg>
+          </button>
+        </div>
         <div id="lm"></div>
         <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:18px">
           <button class="btn pri" onclick="login()">Sign in</button>
           <button class="btn soft" onclick="registerStudent()">Register as student</button>
         </div>
-        <p class="note">Demo accounts: admin@campus.edu / admin123, nina@campus.edu / staff123, sari@campus.edu / student123</p>
+        <p class="note">Sign in with your registered campus clinic account.</p>
       </div>
     </div>
   </div></div>`;
 }
-function login(){
+function togglePassword(btn){
+  const show=$("pw").type==="password";
+  $("pw").type=show?"text":"password";
+  btn.setAttribute("aria-label",show?"Hide password":"Show password");
+  btn.querySelector(".eye-off").style.display=show?"":"none";
+}
+async function login(){
   const r=$("role").value,e=$("em").value.trim(),p=$("pw").value;
   if(!/^\S+@\S+\.\S+$/.test(e)||!p)return msg("lm","Enter a valid email and password.",1);
-  const u=users.find(u=>u.email==e&&u.pw==p&&u.role==r);
-  if(!u)return msg("lm","Incorrect email, password or role.",1);
-  me=u;go(r=="student"?"book":"pending");
+  if(authBusy)return;
+  authBusy=true;
+  try{
+    const {token,user}=await api("/api/auth/login",{body:{email:e,password:p}});
+    if(user.role!==r)return msg("lm","Incorrect email, password or role.",1);
+    saveToken(token);
+    me=rememberUser(user);
+    go(r=="student"?"book":"pending");
+  }catch(err){if($("lm"))msg("lm",esc(err.message),1)}
+  finally{authBusy=false}
 }
-function registerStudent(){
+async function registerStudent(){
   const e=$("em").value.trim(),p=$("pw").value;
   if(!/^\S+@\S+\.\S+$/.test(e)||p.length<6)return msg("lm","Use a valid email and a password of at least 6 characters.",1);
-  if(users.some(u=>u.email==e))return msg("lm","This email is already registered.",1);
-  users.push({id:users.length+1,name:e.split("@")[0],email:e,pw:p,role:"student"});
-  msg("lm","Account created. You can sign in now.");
+  if(authBusy)return;
+  authBusy=true;
+  const local=e.split("@")[0],name=(local.length>1?local:e).slice(0,120); // API needs at least 2 characters.
+  try{
+    const {user}=await api("/api/auth/register",{body:{name,email:e,password:p}});
+    rememberUser(user);
+    if($("lm"))msg("lm","Account created. You can sign in now.");
+  }catch(err){if($("lm"))msg("lm",esc(err.message),1)}
+  finally{authBusy=false}
 }
-function logout(){me=null;go("home")}
+function logout(){saveToken(null);me=null;go("home")}
 
 /* ===== Student: booking stepper ===== */
 function bookView(){
@@ -1466,7 +1531,7 @@ function addSlot(){
 function usersView(){
   return `<div class="pg"><div class="wrap">
     <div class="pg-head"><div><span class="eyebrow">Directory</span><h2>Users</h2></div></div>
-    <div class="card scroll"><table><tr><th>Name</th><th>Email</th><th>Role</th></tr>${users.map(u=>`<tr><td><strong>${esc(u.name)}</strong></td><td>${esc(u.email)}</td><td><span class="badge Waiting">${esc(u.role)}</span></td></tr>`).join("")}</table></div>
+    <div class="card scroll"><table><tr><th>Name</th><th>Email</th><th>Role</th></tr>${[...users,...Object.values(dbUsers)].map(u=>`<tr><td><strong>${esc(u.name)}</strong></td><td>${esc(u.email)}</td><td><span class="badge Waiting">${esc(u.role)}</span></td></tr>`).join("")}</table></div>
   </div></div>`;
 }
 
@@ -1527,7 +1592,8 @@ addEventListener("scroll",()=>{const n=$("navbar");if(n)n.classList.toggle("scro
 
 /* Deep links: #queue, #book, ... redirect to login when not signed in */
 addEventListener("hashchange",()=>go(location.hash.slice(1)||"home"));
-go(location.hash.slice(1)||"home");
+const startView=location.hash.slice(1)||"home";
+restoreSession().then(()=>go(startView));
 </script>
 </body>
 </html>
